@@ -857,6 +857,7 @@ function renderTable() {
   rows.forEach((row, idx) => {
     const isWeekend = row.dayNum === 0 || row.dayNum === 6;
     const hName = holidays[row.date];
+    if (hName && !row.workNotes) row.workNotes = '國定假日'; // 假日自動帶入說明（可自行修改）
     const tr = document.createElement('tr');
     if (isWeekend) tr.classList.add('weekend');
     if (hName) tr.classList.add('holiday');
@@ -955,7 +956,7 @@ function rowsToAoa(rows) {
       DAYS_ZH[row.dayNum] + (holidays[row.date] ? `(${holidays[row.date]})` : ''),
       row.workStart  || '',
       row.workEnd    || '',
-      row.workNotes  || '',
+      row.workNotes  || (holidays[row.date] ? '國定假日' : ''),
       row.otStart    || '',
       row.otEnd      || '',
       row.otHours !== '' && row.otHours != null ? Number(row.otHours) : '',
@@ -1231,5 +1232,4 @@ init();
 </script>
 </body>
 </html>
-
 
