@@ -147,6 +147,9 @@
   tbody tr:hover { background: var(--row-hover); }
   tbody tr.weekend { background: var(--weekend); }
   tbody tr.weekend:hover { background: #faecd0; }
+  tbody tr.holiday { background: #fdeaea; }
+  tbody tr.holiday:hover { background: #fbd9d9; }
+  .holiday-tag { display:block; font-size:10px; color: var(--danger); font-weight:600; white-space:nowrap; }
   td { padding: 6px 6px; text-align: center; vertical-align: middle; border-right: 1px solid #eaf0f7; }
   td:last-child { border-right: none; }
   .td-date { font-weight: 600; font-size: 12px; color: var(--text-light); white-space: nowrap; }
@@ -274,6 +277,7 @@
     </div>
     <div class="topbar-right">
       <button class="topbar-btn" id="btn-cloud-cfg" onclick="showCloudModal()" style="display:none">☁ 雲端設定</button>
+      <button class="topbar-btn" id="btn-holiday-mgmt" onclick="showHolidayModal()" style="display:none">📅 國定假日</button>
       <button class="topbar-btn" id="btn-member-mgmt" onclick="showMemberModal()" style="display:none">👥 成員管理</button>
       <button class="topbar-btn" id="btn-pw-mgmt" onclick="showPwModal()" style="display:none">🔑 密碼管理</button>
       <button class="topbar-btn" onclick="doLogout()">登出</button>
@@ -360,6 +364,25 @@
     <div class="modal-footer">
       <button class="action-btn btn-secondary" onclick="closeMemberModal()">取消</button>
       <button class="action-btn btn-save" onclick="saveMemberList()">儲存成員名單</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ HOLIDAY MODAL ══════════════ -->
+<div class="modal-overlay" id="holiday-modal" onclick="if(event.target===this)closeHolidayModal()">
+  <div class="modal-box wide">
+    <button class="modal-close" onclick="closeHolidayModal()">✕</button>
+    <h3>📅 國定假日設定</h3>
+    <p style="font-size:13px;color:#7f8c8d;margin-bottom:12px">設定後所有成員的打卡表都會標示為假日（紅底）。</p>
+    <div class="add-member-row">
+      <div class="fg"><label>日期</label><input type="date" id="new-holiday-date"></div>
+      <div class="fg"><label>假日名稱</label><input type="text" id="new-holiday-name" placeholder="例：春節"></div>
+      <button class="action-btn btn-save btn-sm" onclick="addHoliday()">＋ 新增</button>
+    </div>
+    <div id="holiday-list-wrap" style="margin-top:14px;max-height:300px;overflow-y:auto"></div>
+    <div class="modal-footer">
+      <button class="action-btn btn-secondary" onclick="closeHolidayModal()">取消</button>
+      <button class="action-btn btn-save" onclick="saveHolidays()">儲存假日</button>
     </div>
   </div>
 </div>
@@ -513,10 +536,15 @@ async function cloudLoadSetting(key) {
 }
 
 async function syncSettingsFromCloud() {
-  const [cm, cp] = await Promise.all([
+  const [cm, cp, ch] = await Promise.all([
     cloudLoadSetting('members'),
-    cloudLoadSetting('passwords')
+    cloudLoadSetting('passwords'),
+    cloudLoadSetting('holidays')
   ]);
+  if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
+    holidays = ch; saveHolidaysLocal();
+    if (currentUser) { renderTable(); renderSummary(); }
+  }
   if (cm && Array.isArray(cm)) { members = cm; saveMembers(); populateLoginSelect(); if (currentUser === 'admin') renderMemberTabs(); }
   if (cp && typeof cp === 'object') { Object.assign(passwords, cp); savePasswords(); }
 }
@@ -607,7 +635,16 @@ let members   = []; // [{ name }]  — passwords stored separately in passwords{
 // ══════════════════════════════════════════
 //  INIT
 // ══════════════════════════════════════════
+let holidays  = {}; // { 'YYYY-MM-DD': '假日名稱' }
+const HOLIDAYS_KEY = 'ct_holidays_v1';
+
+function loadHolidays() {
+  try { holidays = JSON.parse(localStorage.getItem(HOLIDAYS_KEY) || '{}') || {}; } catch(e) { holidays = {}; }
+}
+function saveHolidaysLocal() { localStorage.setItem(HOLIDAYS_KEY, JSON.stringify(holidays)); }
+
 async function init() {
+  loadHolidays();
   loadCloudConfig();
   loadMembers();
   loadPasswords();
@@ -719,6 +756,7 @@ function showApp() {
   document.getElementById('topbar-user').textContent = isAdmin ? '👤 管理員' : `👤 ${currentUser}`;
   document.getElementById('btn-pw-mgmt').style.display     = isAdmin ? 'inline-block' : 'none';
   document.getElementById('btn-member-mgmt').style.display = isAdmin ? 'inline-block' : 'none';
+  document.getElementById('btn-holiday-mgmt').style.display = isAdmin ? 'inline-block' : 'none';
   document.getElementById('btn-export-all').style.display  = isAdmin ? 'inline-block' : 'none';
   document.getElementById('btn-cloud-cfg').style.display   = isAdmin ? 'inline-block' : 'none';
 
@@ -818,12 +856,14 @@ function renderTable() {
   tbody.innerHTML = '';
   rows.forEach((row, idx) => {
     const isWeekend = row.dayNum === 0 || row.dayNum === 6;
+    const hName = holidays[row.date];
     const tr = document.createElement('tr');
     if (isWeekend) tr.classList.add('weekend');
-    const dayCls = row.dayNum === 6 ? 'sat' : row.dayNum === 0 ? 'sun' : '';
+    if (hName) tr.classList.add('holiday');
+    const dayCls = hName ? 'holiday' : row.dayNum === 6 ? 'sat' : row.dayNum === 0 ? 'sun' : '';
     tr.innerHTML = `
       <td class="td-date">${row.date.slice(5)}</td>
-      <td class="td-day ${dayCls}">${DAYS_ZH[row.dayNum]}</td>
+      <td class="td-day ${dayCls}">${DAYS_ZH[row.dayNum]}${hName ? `<span class="holiday-tag">${escHtml(hName)}</span>` : ''}</td>
       <td class="time-col"><input type="time" value="${row.workStart}" oninput="onField(${idx},'workStart',this.value)"></td>
       <td class="time-col"><input type="time" value="${row.workEnd}"   oninput="onField(${idx},'workEnd',this.value)"></td>
       <td class="notes-col"><input type="text" value="${escHtml(row.workNotes)}" placeholder="補充說明" oninput="onField(${idx},'workNotes',this.value)"></td>
@@ -870,7 +910,7 @@ function renderSummary() {
   const rows = getOrInitRows();
   let workDays = 0, totalWorkMins = 0, totalOtHrs = 0, attachCount = 0;
   rows.forEach(row => {
-    const isWeekend = row.dayNum === 0 || row.dayNum === 6;
+    const isWeekend = row.dayNum === 0 || row.dayNum === 6 || !!holidays[row.date];
     if (!isWeekend && row.workStart && row.workEnd) {
       workDays++;
       const [sh, sm] = row.workStart.split(':').map(Number);
@@ -912,7 +952,7 @@ function rowsToAoa(rows) {
   rows.forEach(row => {
     aoa.push([
       row.date,
-      DAYS_ZH[row.dayNum],
+      DAYS_ZH[row.dayNum] + (holidays[row.date] ? `(${holidays[row.date]})` : ''),
       row.workStart  || '',
       row.workEnd    || '',
       row.workNotes  || '',
@@ -1135,6 +1175,55 @@ function saveMemberList() {
   }
   closeMemberModal();
   showToast('✅ 成員名單已更新！');
+}
+
+// ══════════════════════════════════════════
+//  HOLIDAY MODAL
+// ══════════════════════════════════════════
+let tempHolidays = {};
+
+function showHolidayModal() {
+  tempHolidays = { ...holidays };
+  renderHolidayList();
+  document.getElementById('new-holiday-date').value = '';
+  document.getElementById('new-holiday-name').value = '';
+  document.getElementById('holiday-modal').style.display = 'flex';
+}
+function closeHolidayModal() { document.getElementById('holiday-modal').style.display = 'none'; }
+
+function renderHolidayList() {
+  const dates = Object.keys(tempHolidays).sort();
+  if (!dates.length) {
+    document.getElementById('holiday-list-wrap').innerHTML = '<p style="font-size:13px;color:#aaa;text-align:center;padding:12px">尚未設定任何假日</p>';
+    return;
+  }
+  let html = '<table class="member-list-table"><thead><tr><th>日期</th><th>名稱</th><th>操作</th></tr></thead><tbody>';
+  dates.forEach(d => {
+    html += `<tr><td>${d}</td><td>${escHtml(tempHolidays[d])}</td><td><button class="btn-danger" onclick="removeHoliday('${d}')">刪除</button></td></tr>`;
+  });
+  html += '</tbody></table>';
+  document.getElementById('holiday-list-wrap').innerHTML = html;
+}
+
+function addHoliday() {
+  const d = document.getElementById('new-holiday-date').value;
+  const n = document.getElementById('new-holiday-name').value.trim();
+  if (!d) { alert('請選擇日期'); return; }
+  tempHolidays[d] = n || '國定假日';
+  document.getElementById('new-holiday-date').value = '';
+  document.getElementById('new-holiday-name').value = '';
+  renderHolidayList();
+}
+
+function removeHoliday(d) { delete tempHolidays[d]; renderHolidayList(); }
+
+function saveHolidays() {
+  holidays = { ...tempHolidays };
+  saveHolidaysLocal();
+  if (isCloudEnabled()) cloudSaveSetting('holidays', holidays);
+  closeHolidayModal();
+  renderTable(); renderSummary();
+  showToast('✅ 國定假日已更新！');
 }
 
 // ── Start ──
